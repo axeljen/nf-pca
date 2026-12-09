@@ -1,0 +1,119 @@
+# nf-pca
+
+Nextflow DSL2 pipeline with two mutually exclusive input routes:
+
+- BAM list -> ANGSD Beagle genotype likelihoods -> PCAngsd covariance -> PCA plot.
+- VCF/VCF.gz -> filtered PLINK 2 PGEN/PVAR/PSAM -> optional LD pruning -> PLINK 2 PCA -> PCA plot.
+
+PLINK 2 is used (the current supported release; there is no PLINK 3 release).
+Each process has its own file under `modules/` and its own container selector
+in `conf/containers.config`. Replace **all placeholder container URLs** there
+with Seqera-built images; required packages are listed in that file. Requires
+Nextflow >=24.10 and a container runtime. `-profile local` disables containers
+and requires the same tools on PATH. The default runtime is Singularity;
+`-profile docker` and `-profile apptainer` are also available.
+
+## Input and execution
+
+```bash
+nextflow run main.nf --bamfiles bams.txt --popfile populations.tsv --outdir results
+nextflow run main.nf --vcf cohort.vcf.gz --outdir results -profile apptainer
+```
+
+`--bamfiles` is a **text file**, with one BAM path per line, or explicit
+`sample<TAB>bam` pairs (optional `sample<TAB>bam` header):
+
+```text
+sample_a	bams/a.bam
+sample_b	bams/b.bam
+sample_c	bams/c.bam
+```
+
+Relative BAM paths are resolved relative to the list file, not the launch
+directory. With paths alone, sample IDs are filenames without `.bam` (not BAM
+read-group SM tags). IDs must be unique and whitespace-free. BAMs must be
+coordinate sorted, mapped to the same reference, and have a sibling `.bam.bai`
+or `.bai` index. Only selected BAMs and indexes are staged for ANGSD.
+
+Optional `--popfile` is tab-delimited `sample<TAB>pop`, with an optional
+`sample<TAB>pop` header. Blank lines and `#` comments are ignored in both lists.
+This file is an **allow-list**, not just plot annotations: all other samples
+are excluded before allele-frequency/site filtering and PCA. Population
+sample names must match BAM-list IDs or VCF sample IDs exactly. Duplicate or
+unknown IDs, malformed/empty population files, and fewer than three selected
+samples fail explicitly. Sample order follows the original BAM list or VCF,
+not the population file. Without this file, all samples are used and plotted
+in one color.
+
+VCFs must contain diploid hard-called GT fields. `--min_gq`/`--min_dp` require
+corresponding FORMAT/GQ and FORMAT/DP fields. VCF sample IDs (including
+underscores) are preserved as PLINK IIDs. No VCF index is required.
+
+## Main filtering and PCA parameters
+
+| Parameter | Default | Meaning |
+|---|---:|---|
+| `--min_maf` | 0.05 | ANGSD/PLINK minimum minor allele frequency |
+| `--min_mapq` / `--min_baseq` | 30 / 20 | ANGSD read/base quality thresholds |
+| `--min_ind` | 0 | ANGSD minimum individuals with data; 0 means all selected BAMs |
+| `--snp_pval` | 1e-6 | ANGSD SNP significance threshold |
+| `--angsd_gl` | 1 | ANGSD likelihood model: 1 SAMtools, 2 GATK |
+| `--unique_only` / `--remove_bad_reads` | false / true | ANGSD read filters; unique-only requires legacy BWA X0 tags, so MAPQ is used by default |
+| `--pcangsd_maf` | 0.05 | PCAngsd's additional MAF filter |
+| `--pcangsd_eig` | 0 | PCAngsd latent structure rank; 0 selects automatically, not number of exported PCs |
+| `--max_missing` | 0.1 | PLINK maximum variant missingness |
+| `--max_sample_missing` | 1 | PLINK maximum sample missingness; 1 disables |
+| `--min_gq` / `--min_dp` | 0 / 0 | PLINK VCF genotype quality/depth filters; 0 disables |
+| `--snps_only` | true | Keep only biallelic A/C/G/T SNPs; biallelic filtering always applies |
+| `--chr_set` | 22 | PLINK autosome count; change for non-human organisms |
+| `--chromosomes` | unset | PLINK chromosome list; default is autosomes only |
+| `--ld_prune` | true | Prune PLINK variants before PCA (not applied to ANGSD) |
+| `--ld_window` / `--ld_step` / `--ld_r2` | 50 / 5 / 0.2 | PLINK `--indep-pairwise`: window in variants, step, r-squared |
+| `--allow_small_cohort` | false | Explicitly allow PLINK LD/frequency estimates with fewer than 50 samples; these can be unreliable |
+| `--pca_components` | 10 | Exported PCs, capped at selected/retained sample count minus one |
+| `--label_samples` | false | Add sample names to the PC1/PC2 plot |
+
+Use `--ld_prune false` or `--snps_only false` to disable these flags. PLINK
+variant IDs are rewritten as chromosome:position:REF:ALT for LD pruning;
+duplicate records should be removed upstream. Monomorphic sites cannot
+contribute to PCA even if `--min_maf 0` is requested. Sample-missingness
+filtering may remove additional selected VCF samples; final plots join by IID,
+not row position, and fail if fewer than three remain. ANGSD does not perform
+LD pruning; supply appropriately thinned/region-restricted BAM data if needed.
+PLINK's native small-cohort guards remain enabled by default. For exploratory
+analysis with 3-49 samples, explicitly set `--allow_small_cohort true` to pass
+`--bad-ld` and `--bad-freqs`; interpret the resulting PCA cautiously.
+
+Override resources/executor in a site config, e.g. `-c cluster.config`:
+
+```groovy
+process.executor = 'slurm'
+process.queue = 'your_partition'
+process {
+    withName: ANGSD {
+        cpus = 16
+        memory = '64 GB'
+    }
+}
+```
+
+## Outputs
+
+- `samples/samples.tsv`: selected sample IDs/populations, in analysis input order.
+- `angsd/`: `.beagle.gz`, `.mafs.gz`, and ANGSD logs/arguments.
+- `pcangsd/`: covariance and PCAngsd logs.
+- `plink/`: filtered PGEN/PVAR/PSAM, pruning lists/logs, eigenvectors/eigenvalues.
+- `pca/`: `pca.png`, `pca.pdf`, `pca.scores.tsv`, `pca.eigenvalues.tsv`.
+- `pipeline_info/`: Nextflow timeline, execution report, and trace.
+
+The plot always shows PC1 vs PC2. PCAngsd variance fractions use the entire
+covariance spectrum. PLINK variance fractions are left blank and not shown on
+axes: its top eigenvalues alone do not provide total variance. Eigenvector
+signs are arbitrary. All covariance PCs are calculated from PCAngsd's matrix
+using NumPy, preserving the selected BAM order.
+
+Run helper regression tests with `python3 -m unittest discover -s tests -v`
+(requires NumPy and Matplotlib).
+For real-tool integration tests of both branches, with and without populations
+and LD pruning, set `NF_PCA_INTEGRATION=1` and ensure Nextflow, ANGSD, PCAngsd,
+PLINK 2, bcftools, samtools, Python, NumPy, and Matplotlib are on PATH.
