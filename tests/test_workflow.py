@@ -50,7 +50,6 @@ class WorkflowTests(unittest.TestCase):
 
         cls.bamlist = cls.directory / "bams.txt"
         with cls.bamlist.open("w") as bamlist:
-            bamlist.write("sample\tbam\n")
             for i, sample in enumerate(cls.samples):
                 # Identical basenames exercise collision-safe Nextflow staging.
                 folder = cls.directory / sample
@@ -58,6 +57,7 @@ class WorkflowTests(unittest.TestCase):
                 sam = folder / "reads.sam"
                 with sam.open("w") as handle:
                     handle.write("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:1\tLN:100000\n")
+                    handle.write(f"@RG\tID:group_{i}\tSM:{sample}\n")
                     for site, calls in enumerate(genotypes):
                         for read in range(12):
                             alt = read < 6 * calls[i]
@@ -69,7 +69,7 @@ class WorkflowTests(unittest.TestCase):
                 bam = folder / "reads.bam"
                 subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)], check=True)
                 subprocess.run(["samtools", "index", str(bam)], check=True)
-                bamlist.write(f"{sample}\t{sample}/reads.bam\n")
+                bamlist.write(f"{sample}/reads.bam\n")
 
         cls.popfile = cls.directory / "populations.tsv"
         cls.popfile.write_text(

@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -19,7 +20,8 @@ def load_helper(name):
     return module
 
 
-prepare_samples = load_helper("prepare_samples").prepare_samples
+samples_helper = load_helper("prepare_samples")
+prepare_samples = samples_helper.prepare_samples
 load_pca = load_helper("plot_pca").load_pca
 
 
@@ -41,19 +43,21 @@ class HelperTests(unittest.TestCase):
             "C\tdata/c.bam\nD\tdata/d.bam\n",
         )
         pop = self.write("pop.tsv", "sample\tpop\nD\twest\nA\teast\nC\twest\n")
-        selected, groups, bams = prepare_samples(
-            bam_list=source, bam_base_dir=self.directory, popfile=pop
-        )
+        with patch.object(samples_helper, "bam_sample", side_effect=["A", "B", "C", "D"]):
+            selected, groups, bams = prepare_samples(
+                bam_list=source, bam_base_dir=self.directory, popfile=pop
+            )
         self.assertEqual(selected, ["A", "C", "D"])
         self.assertEqual(groups["A"], "east")
         self.assertEqual(bams["C"], str(self.directory / "data/c.bam"))
 
     def test_paths_only_bam_list_and_no_population(self):
         source = self.write("bams.txt", "a.bam\nb.bam\nc.bam\n")
-        selected, populations, _ = prepare_samples(
-            bam_list=source, bam_base_dir=self.directory
-        )
-        self.assertEqual(selected, ["a", "b", "c"])
+        with patch.object(samples_helper, "bam_sample", side_effect=["A", "B", "C"]):
+            selected, populations, _ = prepare_samples(
+                bam_list=source, bam_base_dir=self.directory
+            )
+        self.assertEqual(selected, ["A", "B", "C"])
         self.assertEqual(populations, {})
 
     def test_invalid_population_files_fail(self):
@@ -72,8 +76,31 @@ class HelperTests(unittest.TestCase):
 
     def test_duplicate_bam_ids_fail(self):
         source = self.write("bams.txt", "dir1/a.bam\ndir2/a.bam\nb.bam\n")
-        with self.assertRaisesRegex(ValueError, "Duplicate sample IDs"):
-            prepare_samples(bam_list=source, bam_base_dir=self.directory)
+        with patch.object(samples_helper, "bam_sample", side_effect=["same", "same", "B"]):
+            with self.assertRaisesRegex(ValueError, "Duplicate sample IDs"):
+                prepare_samples(bam_list=source, bam_base_dir=self.directory)
+
+    def test_explicit_id_must_match_read_group(self):
+        source = self.write("bams.txt", "wrong\tdata/a.bam\n")
+        with patch.object(samples_helper, "bam_sample", return_value="actual"):
+            with self.assertRaisesRegex(ValueError, "does not match read-group SM"):
+                prepare_samples(bam_list=source, bam_base_dir=self.directory)
+
+    def test_bam_read_group_validation(self):
+        for header, expected, message in [
+            ("@RG\tID:one\tSM:sample\n@RG\tID:two\tSM:sample\n", "sample", None),
+            ("@HD\tVN:1.6\n", None, "no read groups"),
+            ("@RG\tID:one\n", None, "without exactly one nonempty SM"),
+            ("@RG\tID:one\tSM:A\n@RG\tID:two\tSM:B\n", None, "multiple read-group SM"),
+        ]:
+            with self.subTest(header=header):
+                result = subprocess.CompletedProcess([], 0, stdout=header, stderr="")
+                with patch.object(samples_helper.subprocess, "run", return_value=result):
+                    if message:
+                        with self.assertRaisesRegex(ValueError, message):
+                            samples_helper.bam_sample("a.bam")
+                    else:
+                        self.assertEqual(samples_helper.bam_sample("a.bam"), expected)
 
     def test_covariance_scores_and_variance_use_full_spectrum(self):
         matrix = self.directory / "matrix.cov"

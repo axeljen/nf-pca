@@ -64,7 +64,21 @@ workflow {
         def mode = params.bamfiles ? 'bam' : 'vcf'
         def source = file(params.bamfiles ?: params.vcf, checkIfExists: true)
         def populations = params.popfile ? file(params.popfile, checkIfExists: true) : []
-        PREPARE_SAMPLES(source, mode, source.parent.toString(), populations)
+        def bam_files = []
+        if (mode == 'bam') {
+            def rows = source.readLines().findAll { line ->
+                line.trim() && !line.trim().startsWith('#')
+            }.collect { line -> line.split('\t', -1).toList() }
+            if (rows && rows[0] == ['sample', 'bam'])
+                rows = rows.drop(1)
+            bam_files = rows.collect { row ->
+                if (!(row.size() in [1, 2]) || !row[-1] || !row[-1].endsWith('.bam'))
+                    error 'BAM list must contain a .bam path or sample<TAB>.bam path per line.'
+                def bam = row[-1]
+                file(bam.startsWith('/') ? bam : source.parent.resolve(bam), checkIfExists: true)
+            }
+        }
+        PREPARE_SAMPLES(source, mode, source.parent.toString(), populations, bam_files)
 
         if (mode == 'bam') {
             def bam_inputs = PREPARE_SAMPLES.out.bams.map { selection ->

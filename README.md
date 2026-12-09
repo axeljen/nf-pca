@@ -35,16 +35,20 @@ sample_c	bams/c.bam
 ```
 
 Relative BAM paths are resolved relative to the list file, not the launch
-directory. With paths alone, sample IDs are filenames without `.bam` (not BAM
-read-group SM tags). IDs must be unique and whitespace-free. BAMs must be
-coordinate sorted, mapped to the same reference, and have a sibling `.bam.bai`
-or `.bai` index. Only selected BAMs and indexes are staged for ANGSD.
+directory. Sample IDs always come from BAM read-group `@RG` `SM` tags. Every
+read group in a BAM must contain an `SM` tag, and all read groups in that BAM
+must have the same sample ID. IDs must be unique across BAMs and whitespace-free.
+If the optional sample column is present, it must match the BAM's `SM` value.
+BAMs must be coordinate sorted, mapped to the same reference, and have a
+sibling `.bam.bai` or `.bai` index. All BAMs are staged for header inspection;
+only selected BAMs and indexes are staged for ANGSD. The `PREPARE_SAMPLES`
+container must include **samtools**, in addition to Python and bcftools.
 
 Optional `--popfile` is tab-delimited `sample<TAB>pop`, with an optional
 `sample<TAB>pop` header. Blank lines and `#` comments are ignored in both lists.
 This file is an **allow-list**, not just plot annotations: all other samples
 are excluded before allele-frequency/site filtering and PCA. Population
-sample names must match BAM-list IDs or VCF sample IDs exactly. Duplicate or
+sample names must match BAM read-group SM values or VCF sample IDs exactly. Duplicate or
 unknown IDs, malformed/empty population files, and fewer than three selected
 samples fail explicitly. Sample order follows the original BAM list or VCF,
 not the population file. Without this file, all samples are used and plotted
