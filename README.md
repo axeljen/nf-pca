@@ -13,6 +13,11 @@ Nextflow >=24.10 and a container runtime. `-profile local` disables containers
 and requires the same tools on PATH. The default runtime is Singularity;
 `-profile docker` and `-profile apptainer` are also available.
 
+The PCAngsd image must contain both `pcangsd` and the `gzip` executable:
+PCAngsd uses `gzip` to read the compressed Beagle file. If it is missing,
+build a Seqera image with both packages and update the `PCANGSD` container URI
+in `conf/containers.config`, then rerun the same command with `-resume`.
+
 ## Input and execution
 
 ```bash
