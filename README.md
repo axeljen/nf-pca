@@ -144,6 +144,15 @@ process {
 }
 ```
 
+On Dardel, use the `dardel` profile and supply your Slurm account:
+
+```bash
+nextflow run main.nf -profile dardel,apptainer --slurm_account your_project --bamfiles bams.txt
+```
+
+The profile submits all processes with Slurm to the `shared` partition and
+passes `--slurm_account` as `sbatch -A`.
+
 ## Outputs
 
 All result publishing is defined by the entry workflow's `publish:` section
