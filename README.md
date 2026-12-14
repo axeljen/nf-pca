@@ -71,8 +71,15 @@ Without either option, BAM analysis uses all scaffolds as before.
 
 Set `--chunk_size` to a positive integer in bp to run ANGSD in parallel over
 non-overlapping intervals. This requires `--genome` or `--reference`. Intervals
-are 1-based and inclusive, never cross scaffold boundaries, and include the
-short final interval on each scaffold. The default `0` runs a single ANGSD
+are 1-based and inclusive. Each chunk packs intervals in genome-file order
+until it contains `--chunk_size` bases, continuing onto the next scaffold
+and splitting it when needed to fill the remaining capacity. Only the last
+chunk may be shorter. Individual intervals never cross scaffold boundaries;
+a chunk's region file can contain intervals from multiple scaffolds.
+For example, scaffold lengths 3, 4, and 1 with chunk size 5 produce chunks
+containing the first scaffold plus the first 2 bases of the second, then the
+remaining 2 bases of the second plus the third scaffold.
+The default `0` runs a single ANGSD
 task, still respecting any scaffold selection. Chunk Beagles and frequency
 tables are concatenated in genome-file order (then interval order), with just
 one header, before PCAngsd. Sample/likelihood column order is unchanged.
@@ -99,7 +106,7 @@ underscores) are preserved as PLINK IIDs. No VCF index is required.
 |---|---:|---|
 | `--reference` | unset | Reference FASTA; required for CRAM, indexed automatically if needed |
 | `--genome` | unset | ANGSD scaffold/length allow-list; defaults to the reference's scaffolds if supplied |
-| `--chunk_size` | 0 | ANGSD interval size in bp; 0 disables chunking |
+| `--chunk_size` | 0 | Total bp per ANGSD task, packed across scaffolds; 0 disables chunking |
 | `--min_maf` | 0.05 | ANGSD/PLINK minimum minor allele frequency |
 | `--min_mapq` / `--min_baseq` | 30 / 20 | ANGSD read/base quality thresholds |
 | `--min_ind` | 0 | ANGSD minimum individuals with data; 0 means all selected BAMs |
@@ -163,11 +170,13 @@ and top-level `output` block in `main.nf`, not by individual modules.
 - `samples/samples.tsv`: selected sample IDs/populations, in analysis input order.
 - `reference/genome.txt`: scaffold lengths from the reference, when supplied.
 - `angsd/angsd.beagle.gz`, `angsd/angsd.mafs.gz`: merged genome-wide tables.
-- `angsd/chunks/<number>/`: per-task Beagle and frequency tables.
 - `pcangsd/`: covariance and PCAngsd logs.
 - `plink/`: filtered PGEN/PVAR/PSAM, pruning lists/logs, eigenvectors/eigenvalues.
 - `pca/`: `pca.png`, `pca.pdf`, `pca.scores.tsv`, `pca.eigenvalues.tsv`.
 - `pipeline_info/`: Nextflow timeline, execution report, and trace.
+
+Per-chunk Beagle and frequency tables remain in the Nextflow work directory
+for concatenation and `-resume`; they are not published to the results directory.
 
 The plot always shows PC1 vs PC2. PCAngsd variance fractions use the entire
 covariance spectrum. PLINK variance fractions are left blank and not shown on

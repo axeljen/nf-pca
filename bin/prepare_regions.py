@@ -23,6 +23,24 @@ def read_genome(path):
     return scaffolds
 
 
+def chunk_regions(scaffolds, chunk_size):
+    chunk = []
+    bases = 0
+    for scaffold, length in scaffolds.items():
+        start = 1
+        while start <= length:
+            end = min(length, start + chunk_size - bases - 1) if chunk_size else length
+            chunk.append(f"{scaffold}:{start}-{end}")
+            bases += end - start + 1
+            start = end + 1
+            if chunk_size and bases == chunk_size:
+                yield chunk
+                chunk = []
+                bases = 0
+    if chunk:
+        yield chunk
+
+
 def prepare_regions(genome, chunk_size, reference_genome=None):
     if chunk_size < 0:
         raise ValueError("chunk_size must be nonnegative")
@@ -32,18 +50,10 @@ def prepare_regions(genome, chunk_size, reference_genome=None):
         for scaffold, length in scaffolds.items():
             if reference.get(scaffold) != length:
                 raise ValueError(f"Scaffold {scaffold} is absent from the reference or has a different length")
-    with open("selected.regions", "w", encoding="utf-8") as handle:
-        for scaffold, length in scaffolds.items():
-            handle.write(f"{scaffold}:1-{length}\n")
-    with open("regions.tsv", "w", encoding="utf-8") as handle:
-        if chunk_size == 0:
-            handle.write("0\tall\n")
-        else:
-            index = 0
-            for scaffold, length in scaffolds.items():
-                for start in range(1, length + 1, chunk_size):
-                    handle.write(f"{index}\t{scaffold}:{start}-{min(start + chunk_size - 1, length)}\n")
-                    index += 1
+    directory = Path("chunks")
+    directory.mkdir()
+    for index, chunk in enumerate(chunk_regions(scaffolds, chunk_size)):
+        (directory / f"{index}.regions").write_text("\n".join(chunk) + "\n", encoding="utf-8")
 
 
 def main():

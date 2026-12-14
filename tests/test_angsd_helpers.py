@@ -33,29 +33,38 @@ class AngsdHelperTests(unittest.TestCase):
 
     def prepare(self, genome, chunk_size, reference=None):
         previous = Path.cwd()
-        try:
-            os.chdir(self.directory)
-            regions.prepare_regions(genome, chunk_size, reference)
-        finally:
-            os.chdir(previous)
-        return (self.directory / "regions.tsv").read_text()
+        with tempfile.TemporaryDirectory(dir=self.directory) as working:
+            try:
+                os.chdir(working)
+                regions.prepare_regions(genome, chunk_size, reference)
+                paths = sorted(Path("chunks").glob("*.regions"), key=lambda path: int(path.stem))
+                return [path.read_text() for path in paths]
+            finally:
+                os.chdir(previous)
 
     def test_chunks_cover_only_selected_scaffolds_in_input_order(self):
         genome = self.write("genome.txt", "# selected\nscaf2\t10\nscaf1\t3\nscaf3\t8\n")
         self.assertEqual(
             self.prepare(genome, 4),
-            "0\tscaf2:1-4\n1\tscaf2:5-8\n2\tscaf2:9-10\n"
-            "3\tscaf1:1-3\n4\tscaf3:1-4\n5\tscaf3:5-8\n",
+            ["scaf2:1-4\n", "scaf2:5-8\n", "scaf2:9-10\nscaf1:1-2\n",
+             "scaf1:3-3\nscaf3:1-3\n", "scaf3:4-7\n", "scaf3:8-8\n"],
         )
-        self.assertEqual(
-            (self.directory / "selected.regions").read_text(),
-            "scaf2:1-10\nscaf1:1-3\nscaf3:1-8\n",
-        )
+
+    def test_short_scaffolds_share_chunks_without_empty_trailing_chunk(self):
+        genome = self.write("genome.txt", "a\t3\nb\t2\nc\t4\nd\t1\n")
+        for size, expected in [
+            (0, ["a:1-3\nb:1-2\nc:1-4\nd:1-1\n"]),
+            (5, ["a:1-3\nb:1-2\n", "c:1-4\nd:1-1\n"]),
+            (10, ["a:1-3\nb:1-2\nc:1-4\nd:1-1\n"]),
+            (20, ["a:1-3\nb:1-2\nc:1-4\nd:1-1\n"]),
+        ]:
+            with self.subTest(chunk_size=size):
+                self.assertEqual(self.prepare(genome, size), expected)
 
     def test_no_chunking_uses_one_task_and_validates_reference_subset(self):
         genome = self.write("genome.txt", "scaf2\t10\n")
         reference = self.write("reference.txt", "scaf1\t20\nscaf2\t10\n")
-        self.assertEqual(self.prepare(genome, 0, reference), "0\tall\n")
+        self.assertEqual(self.prepare(genome, 0, reference), ["scaf2:1-10\n"])
         for text in ("missing\t10\n", "scaf2\t9\n"):
             genome.write_text(text)
             with self.assertRaisesRegex(ValueError, "absent.*different length"):

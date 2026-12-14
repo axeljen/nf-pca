@@ -143,6 +143,7 @@ class WorkflowTests(unittest.TestCase):
         for filename in ["pca.png", "pca.pdf", "pca.eigenvalues.tsv"]:
             self.assertGreater((outdir / "pca" / filename).stat().st_size, 0)
         if bam_mode:
+            self.assertFalse((outdir / "angsd/chunks").exists())
             with gzip.open(outdir / "angsd/angsd.beagle.gz", "rt") as handle:
                 self.assertEqual(len(handle.readline().split()), 3 + 3 * len(expected))
                 self.assertEqual(len(handle.readline().split()), 3 + 3 * len(expected))
@@ -205,6 +206,41 @@ class WorkflowTests(unittest.TestCase):
                 with gzip.open(selected / "angsd/angsd.beagle.gz", "rt") as handle:
                     self.assertEqual(handle.readlines(),
                                      [header] + [site for site in sites if site.startswith("2_")])
+
+    def test_chunks_pack_across_scaffolds_without_changing_likelihoods(self):
+        baseline = self.run_pipeline("bam", True)
+        packed = self.run_pipeline(
+            "bam", True, run_name="packed_chunks", reference=self.reference, chunk_size=70000,
+        )
+        for suffix in ("beagle", "mafs"):
+            with gzip.open(baseline / f"angsd/angsd.{suffix}.gz", "rt") as handle:
+                expected = handle.read()
+            with gzip.open(packed / f"angsd/angsd.{suffix}.gz", "rt") as handle:
+                self.assertEqual(handle.read(), expected)
+        with open(packed / "pipeline_info/trace.tsv", encoding="utf-8") as handle:
+            tasks = list(csv.DictReader(handle, delimiter="\t"))
+        self.assertEqual(sum(row["name"].startswith("ANGSD (") for row in tasks), 3)
+        region_files = list((self.directory / "work_packed_chunks").glob("*/*/1.regions"))
+        self.assertEqual(len(region_files), 1)
+        self.assertEqual(region_files[0].read_text(), "1:70001-100000\n2:1-40000\n")
+
+        genome = self.directory / "reverse.genome.txt"
+        genome.write_text("2\t100000\n1\t100000\n")
+        combined = self.run_pipeline(
+            "bam", True, run_name="combined_chunk", genome=genome, chunk_size=250000,
+        )
+        for suffix in ("beagle", "mafs"):
+            with gzip.open(baseline / f"angsd/angsd.{suffix}.gz", "rt") as handle:
+                header, *sites = handle.readlines()
+            expected = [header] + [
+                site for scaffold in ("2", "1") for site in sites
+                if site.split()[0].split("_")[0] == scaffold
+            ]
+            with gzip.open(combined / f"angsd/angsd.{suffix}.gz", "rt") as handle:
+                self.assertEqual(handle.readlines(), expected)
+        with open(combined / "pipeline_info/trace.tsv", encoding="utf-8") as handle:
+            tasks = list(csv.DictReader(handle, delimiter="\t"))
+        self.assertEqual(sum(row["name"].startswith("ANGSD (") for row in tasks), 1)
 
     def test_bam_path_with_and_without_populations(self):
         for population in (True, False):

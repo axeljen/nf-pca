@@ -16,7 +16,6 @@ workflow {
     main:
     def published_samples = Channel.empty()
     def published_reference = Channel.empty()
-    def published_chunks = Channel.empty()
     def published_angsd = Channel.empty()
     def published_pcangsd = Channel.empty()
     def published_plink = Channel.empty()
@@ -118,15 +117,15 @@ workflow {
                 reference_genome = INDEX_REFERENCE.out.genome_file.first()
                 published_reference = INDEX_REFERENCE.out.genome_file
             }
-            def chunks = Channel.value(tuple(0, ''))
-            def selected_regions = []
+            def chunks = Channel.value(tuple(0, []))
             if (params.genome || params.reference) {
                 def genome = params.genome ? file(params.genome, checkIfExists: true) : reference_genome
                 PREPARE_REGIONS(genome, reference_genome)
-                chunks = PREPARE_REGIONS.out.chunks.splitCsv(sep: '\t').map { row ->
-                    tuple(row[0].toInteger(), row[1])
+                chunks = PREPARE_REGIONS.out.chunks.flatMap { files ->
+                    files instanceof List ? files : [files]
+                }.map { regions ->
+                    tuple(regions.baseName.toInteger(), regions)
                 }
-                selected_regions = PREPARE_REGIONS.out.regions.first()
             }
             def alignments = PREPARE_SAMPLES.out.bams.flatMap { selection ->
                 def rows = selection.readLines().findAll { line -> line }.collect { line ->
@@ -158,8 +157,7 @@ workflow {
                 tuple(ordered.collect { it[1] }, indexes.findAll { it },
                       indexes.collect { it ? true : false })
             }
-            ANGSD(chunks, bam_inputs, selected_regions)
-            published_chunks = ANGSD.out.tables
+            ANGSD(chunks, bam_inputs)
             def tables = ANGSD.out.tables.collect(flat: false).map { entries ->
                 def ordered = entries.sort { a, b -> a[0] <=> b[0] }
                 tuple(ordered.collect { it[1] }, ordered.collect { it[2] })
@@ -191,7 +189,6 @@ workflow {
     publish:
     samples = published_samples
     reference_genome = published_reference
-    angsd_chunks = published_chunks
     angsd = published_angsd
     pcangsd = published_pcangsd
     plink = published_plink
@@ -204,9 +201,6 @@ output {
     }
     reference_genome {
         path 'reference'
-    }
-    angsd_chunks {
-        path { chunk, beagle, frequencies -> "angsd/chunks/${chunk}" }
     }
     angsd {
         path 'angsd'

@@ -4,8 +4,7 @@ process PREPARE_REGIONS {
     path reference_genome, stageAs: 'reference/genome.txt'
 
     output:
-    path 'regions.tsv', emit: chunks
-    path 'selected.regions', emit: regions
+    path 'chunks/*.regions', emit: chunks
 
     script:
     def reference_arg = reference_genome ? "--reference-genome '${reference_genome}'" : ''

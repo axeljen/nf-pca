@@ -2,9 +2,8 @@ process ANGSD {
     tag "$chunk"
 
     input:
-    tuple val(chunk), val(region)
+    tuple val(chunk), path(regions)
     tuple path(bams, stageAs: 'bams??/*'), path(indexes, stageAs: 'indexes??/*'), val(has_index)
-    path selected_regions
 
     output:
     tuple val(chunk), path('angsd.beagle.gz'), path('angsd.mafs.gz'), emit: tables
@@ -25,8 +24,7 @@ process ANGSD {
             "samtools index -@ ${task.cpus} '${bam_list[i]}' '${bam_list[i]}.bai'"
         }
     }.join('\n')
-    def quoted_region = region.replace("'", "'\"'\"'")
-    def region_arg = region == 'all' ? "-rf '${selected_regions}'" : (region ? "-r '${quoted_region}'" : '')
+    def region_arg = regions ? "-rf '${regions}'" : ''
     """
     ${prepare_indexes}
     printf '%s\\n' ${bam_list.collect { bam -> "'${bam}'" }.join(' ')} > bamlist.txt
