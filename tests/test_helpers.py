@@ -60,6 +60,17 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(selected, ["A", "B", "C"])
         self.assertEqual(populations, {})
 
+    def test_mixed_bam_cram_list_uses_staged_headers_and_source_order(self):
+        source = self.write("bams.txt", "a.cram\nb.bam\nc.cram\n")
+        staged = ["staged/a.cram", "staged/b.bam", "staged/c.cram"]
+        with patch.object(samples_helper, "bam_sample", side_effect=["A", "B", "C"]) as header:
+            selected, _, bams = prepare_samples(
+                bam_list=source, bam_base_dir=self.directory, staged_bams=staged
+            )
+        self.assertEqual(selected, ["A", "B", "C"])
+        self.assertEqual([call.args[0] for call in header.call_args_list], staged)
+        self.assertEqual(bams["C"], str(self.directory / "c.cram"))
+
     def test_invalid_population_files_fail(self):
         source = self.write("samples.txt", "A\nB\nC\nD\n")
         for content, message in [

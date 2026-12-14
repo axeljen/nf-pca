@@ -48,6 +48,9 @@ class WorkflowTests(unittest.TestCase):
                 handle.write(f"1\t{position}\t.\tA\tC\t60\tPASS\t.\tGT:GQ:DP\t")
                 handle.write("\t".join(calls) + "\n")
 
+        cls.reference = cls.directory / "reference.fa"
+        cls.reference.write_text(">1\n" + "A" * 100000 + "\n")
+        subprocess.run(["samtools", "faidx", str(cls.reference)], check=True)
         cls.bamlist = cls.directory / "bams.txt"
         with cls.bamlist.open("w") as bamlist:
             for i, sample in enumerate(cls.samples):
@@ -69,7 +72,20 @@ class WorkflowTests(unittest.TestCase):
                 bam = folder / "reads.bam"
                 subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)], check=True)
                 subprocess.run(["samtools", "index", str(bam)], check=True)
+                subprocess.run(
+                    ["samtools", "view", "-C", "-T", str(cls.reference),
+                     "-o", str(folder / "reads.cram"), str(bam)], check=True,
+                )
                 bamlist.write(f"{sample}/reads.bam\n")
+
+        cls.cramlists = {}
+        for mode in ("mixed", "cram"):
+            path = cls.directory / f"{mode}.txt"
+            path.write_text("".join(
+                f"{sample}/reads.{'cram' if mode == 'cram' or i % 2 == 0 else 'bam'}\n"
+                for i, sample in enumerate(cls.samples)
+            ))
+            cls.cramlists[mode] = path
 
         cls.popfile = cls.directory / "populations.tsv"
         cls.popfile.write_text(
@@ -86,6 +102,7 @@ class WorkflowTests(unittest.TestCase):
         )
 
     def run_pipeline(self, mode, population):
+        bam_mode = mode != "vcf"
         name = f"{mode}_{population}"
         outdir = self.directory / name
         command = [
@@ -94,9 +111,11 @@ class WorkflowTests(unittest.TestCase):
             "-c", str(self.config), "-work-dir", str(self.directory / f"work_{name}"),
             "--outdir", str(outdir), "--pcangsd_eig", "1", "--allow_small_cohort", "true",
             "--min_gq", "20", "--min_dp", "5", "--min_ind", "0",
-            "--bamfiles" if mode == "bam" else "--vcf",
-            str(self.bamlist if mode == "bam" else self.vcf),
+            "--bamfiles" if bam_mode else "--vcf",
+            str(self.cramlists.get(mode, self.bamlist) if bam_mode else self.vcf),
         ]
+        if mode in self.cramlists:
+            command.extend(["--reference", str(self.reference)])
         if population:
             command.extend(["--popfile", str(self.popfile)])
         else:
@@ -116,10 +135,26 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len([key for key in scores[0] if key.startswith("PC")]), len(expected) - 1)
         for filename in ["pca.png", "pca.pdf", "pca.eigenvalues.tsv"]:
             self.assertGreater((outdir / "pca" / filename).stat().st_size, 0)
-        if mode == "bam":
+        if bam_mode:
             with gzip.open(outdir / "angsd/angsd.beagle.gz", "rt") as handle:
                 self.assertEqual(len(handle.readline().split()), 3 + 3 * len(expected))
                 self.assertEqual(len(handle.readline().split()), 3 + 3 * len(expected))
+            with open(outdir / "pipeline_info/trace.tsv", encoding="utf-8") as handle:
+                conversions = [
+                    row for row in csv.DictReader(handle, delimiter="\t")
+                    if row["name"].startswith("CRAM2BAM (")
+                ]
+            expected_conversions = (
+                len(expected) if mode == "cram" else len(expected) // 2 if mode == "mixed" else 0
+            )
+            self.assertEqual(len(conversions), expected_conversions)
+            # Compare likelihood columns, not just labels, to catch sample reordering.
+            if mode != "bam":
+                with gzip.open(outdir / "angsd/angsd.beagle.gz", "rt") as handle:
+                    actual = handle.readlines()
+                baseline = self.directory / f"bam_{population}/angsd/angsd.beagle.gz"
+                with gzip.open(baseline, "rt") as handle:
+                    self.assertEqual(actual, handle.readlines())
         else:
             self.assertTrue((outdir / "plink/filtered.pgen").is_file())
             self.assertEqual((outdir / "plink/pruned.prune.in").exists(), population)
@@ -138,3 +173,23 @@ class WorkflowTests(unittest.TestCase):
         for population in (True, False):
             with self.subTest(population=population):
                 self.run_pipeline("vcf", population)
+
+    def test_cram_and_mixed_paths_preserve_bam_likelihood_order(self):
+        for population in (True, False):
+            with self.subTest(mode="bam", population=population):
+                self.run_pipeline("bam", population)
+            for mode in ("mixed", "cram"):
+                with self.subTest(mode=mode, population=population):
+                    self.run_pipeline(mode, population)
+
+    def test_cram_requires_reference(self):
+        result = subprocess.run(
+            ["nextflow", "-log", str(self.directory / "missing_reference.log"),
+             "run", str(ROOT / "main.nf"), "-profile", "local", "-ansi-log", "false",
+             "-c", str(self.config), "-work-dir", str(self.directory / "work_missing_reference"),
+             "--outdir", str(self.directory / "missing_reference"),
+             "--bamfiles", str(self.cramlists["cram"])],
+            cwd=self.directory, capture_output=True, text=True, timeout=180,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--reference (an indexed reference FASTA) is required", result.stdout + result.stderr)

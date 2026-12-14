@@ -57,8 +57,8 @@ def prepare_samples(bam_list=None, bam_base_dir=None, sample_list=None, popfile=
             if len(row) not in (1, 2):
                 raise ValueError("BAM list must contain a path or sample<TAB>path per line")
             bam = Path(row[-1])
-            if bam.suffix != ".bam":
-                raise ValueError(f"Expected a .bam path, got: {bam}")
+            if bam.suffix not in (".bam", ".cram"):
+                raise ValueError(f"Expected a .bam or .cram path, got: {bam}")
             if not bam.is_absolute():
                 bam = Path(bam_base_dir) / bam
             sample = bam_sample(staged_bams[index] if staged_bams is not None else bam)

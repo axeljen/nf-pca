@@ -1,6 +1,7 @@
 nextflow.enable.dsl = 2
 
 include { PREPARE_SAMPLES } from './modules/prepare_samples'
+include { CRAM2BAM } from './modules/cram2bam'
 include { ANGSD } from './modules/angsd'
 include { PCANGSD } from './modules/pcangsd'
 include { VCF_TO_PLINK } from './modules/vcf_to_plink'
@@ -16,7 +17,7 @@ workflow {
     }
     if (params.help.toString().toBoolean()) {
         log.info """
-        nf-pca: BAM -> ANGSD -> PCAngsd, or VCF -> PLINK 2 -> PCA
+        nf-pca: BAM/CRAM -> ANGSD -> PCAngsd, or VCF -> PLINK 2 -> PCA
 
         nextflow run main.nf --bamfiles bams.txt [--popfile populations.tsv]
         nextflow run main.nf --vcf cohort.vcf.gz [--popfile populations.tsv]
@@ -72,8 +73,8 @@ workflow {
             if (rows && rows[0] == ['sample', 'bam'])
                 rows = rows.drop(1)
             bam_files = rows.collect { row ->
-                if (!(row.size() in [1, 2]) || !row[-1] || !row[-1].endsWith('.bam'))
-                    error 'BAM list must contain a .bam path or sample<TAB>.bam path per line.'
+                if (!(row.size() in [1, 2]) || !row[-1] || !(row[-1].endsWith('.bam') || row[-1].endsWith('.cram')))
+                    error 'BAM/CRAM list must contain a .bam or .cram path or sample<TAB>.bam/.cram path per line.'
                 def bam = row[-1]
                 file(bam.startsWith('/') ? bam : source.parent.resolve(bam), checkIfExists: true)
             }
@@ -81,20 +82,37 @@ workflow {
         PREPARE_SAMPLES(source, mode, source.parent.toString(), populations, bam_files)
 
         if (mode == 'bam') {
-            def bam_inputs = PREPARE_SAMPLES.out.bams.map { selection ->
+            def alignments = PREPARE_SAMPLES.out.bams.flatMap { selection ->
                 def rows = selection.readLines().findAll { line -> line }.collect { line ->
                     line.split('\t', -1)
                 }
-                def bams = rows.collect { row -> file(row[1], checkIfExists: true) }
-                def indexes = bams.collect { bam ->
-                    def index = file("${bam}.bai")
-                    if (!index.exists())
-                        index = file(bam.toString().replaceFirst(/\.bam$/, '.bai'))
-                    if (!index.exists())
-                        error "Missing BAM index for ${bam}; expected ${bam}.bai or a sibling .bai."
-                    index
+                // Carry the input position through conversion to preserve PCA sample order.
+                rows.withIndex().collect { row, position ->
+                    tuple(position, file(row[1], checkIfExists: true))
                 }
-                tuple(bams, indexes)
+            }.branch {
+                cram: it[1].name.endsWith('.cram')
+                bam: true
+            }
+            def cram_inputs = alignments.cram.map { position, cram ->
+                if (!params.reference)
+                    error '--reference (an indexed reference FASTA) is required for CRAM input.'
+                tuple(position, cram)
+            }
+            def reference = params.reference ? file(params.reference, checkIfExists: true) : []
+            def reference_indexes = params.reference ? file("${params.reference}.fai", checkIfExists: true) : []
+            CRAM2BAM(cram_inputs, reference, reference_indexes)
+            def indexed_bams = alignments.bam.map { position, bam ->
+                def index = file("${bam}.bai")
+                if (!index.exists())
+                    index = file(bam.toString().replaceFirst(/\.bam$/, '.bai'))
+                if (!index.exists())
+                    error "Missing BAM index for ${bam}; expected ${bam}.bai or a sibling .bai."
+                tuple(position, bam, index)
+            }
+            def bam_inputs = indexed_bams.mix(CRAM2BAM.out.bam).collect(flat: false).map { entries ->
+                def ordered = entries.sort { a, b -> a[0] <=> b[0] }
+                tuple(ordered.collect { it[1] }, ordered.collect { it[2] })
             }
             ANGSD(bam_inputs)
             PCANGSD(ANGSD.out.beagle)

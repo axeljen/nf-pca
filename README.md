@@ -2,7 +2,7 @@
 
 Nextflow DSL2 pipeline with two mutually exclusive input routes:
 
-- BAM list -> ANGSD Beagle genotype likelihoods -> PCAngsd covariance -> PCA plot.
+- BAM/CRAM list -> CRAM-to-BAM conversion as needed -> ANGSD Beagle genotype likelihoods -> PCAngsd covariance -> PCA plot.
 - VCF/VCF.gz -> filtered PLINK 2 PGEN/PVAR/PSAM -> optional LD pruning -> PLINK 2 PCA -> PCA plot.
 
 PLINK 2 is used (the current supported release; there is no PLINK 3 release).
@@ -22,20 +22,22 @@ in `conf/containers.config`, then rerun the same command with `-resume`.
 
 ```bash
 nextflow run main.nf --bamfiles bams.txt --popfile populations.tsv --outdir results
+nextflow run main.nf --bamfiles mixed_bams_crams.txt --reference reference.fa --outdir results
 nextflow run main.nf --vcf cohort.vcf.gz --outdir results -profile apptainer
 ```
 
-`--bamfiles` is a **text file**, with one BAM path per line, or explicit
+`--bamfiles` is a **text file**, with one BAM or CRAM path per line, or explicit
 `sample<TAB>bam` pairs (optional `sample<TAB>bam` header):
 
 ```text
 sample_a	bams/a.bam
 sample_b	bams/b.bam
-sample_c	bams/c.bam
+sample_c	bams/c.cram
 ```
 
-Relative BAM paths are resolved relative to the list file, not the launch
-directory. Sample IDs always come from BAM read-group `@RG` `SM` tags. Every
+Relative BAM/CRAM paths are resolved relative to the list file, not the launch
+directory. The read-group sample rules below apply to both BAMs and CRAMs.
+Sample IDs always come from BAM read-group `@RG` `SM` tags. Every
 read group in a BAM must contain an `SM` tag, and all read groups in that BAM
 must have the same sample ID. IDs must be unique across BAMs and whitespace-free.
 If the optional sample column is present, it must match the BAM's `SM` value.
@@ -43,6 +45,14 @@ BAMs must be coordinate sorted, mapped to the same reference, and have a
 sibling `.bam.bai` or `.bai` index. All BAMs are staged for header inspection;
 only selected BAMs and indexes are staged for ANGSD. The `PREPARE_SAMPLES`
 container must include **samtools**, in addition to Python and bcftools.
+
+For CRAM input, provide the matching reference FASTA with `--reference`; its
+samtools FASTA index (`<reference>.fai`) must exist alongside it. Only selected
+CRAM samples are converted and indexed with samtools before ANGSD; existing
+BAMs pass through unchanged. CRAM indexes are not required. Mixed BAM/CRAM
+lists preserve the original sample order, regardless of conversion completion
+order. Converted BAMs remain in the Nextflow work directory for reuse with
+`-resume`.
 
 Optional `--popfile` is tab-delimited `sample<TAB>pop`, with an optional
 `sample<TAB>pop` header. Blank lines and `#` comments are ignored in both lists.
@@ -123,6 +133,7 @@ using NumPy, preserving the selected BAM order.
 
 Run helper regression tests with `python3 -m unittest discover -s tests -v`
 (requires NumPy and Matplotlib).
-For real-tool integration tests of both branches, with and without populations
-and LD pruning, set `NF_PCA_INTEGRATION=1` and ensure Nextflow, ANGSD, PCAngsd,
+For real-tool integration tests of both branches (including CRAM-only and mixed
+BAM/CRAM lists), with and without populations and LD pruning, set
+`NF_PCA_INTEGRATION=1` and ensure Nextflow, ANGSD, PCAngsd,
 PLINK 2, bcftools, samtools, Python, NumPy, and Matplotlib are on PATH.
