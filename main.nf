@@ -121,9 +121,7 @@ workflow {
             if (params.genome || params.reference) {
                 def genome = params.genome ? file(params.genome, checkIfExists: true) : reference_genome
                 PREPARE_REGIONS(genome, reference_genome)
-                chunks = PREPARE_REGIONS.out.chunks.flatMap { files ->
-                    files instanceof List ? files : [files]
-                }.map { regions ->
+                chunks = PREPARE_REGIONS.out.chunks.flatten().map { regions ->
                     tuple(regions.baseName.toInteger(), regions)
                 }
             }
