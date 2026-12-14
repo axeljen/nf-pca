@@ -1,12 +1,14 @@
 process ANGSD {
-    publishDir "${params.outdir}/angsd", mode: 'copy', pattern: 'angsd.*'
+    tag "$chunk"
+    publishDir "${params.outdir}/angsd/chunks/${chunk}", mode: 'copy', pattern: 'angsd.*'
 
     input:
+    tuple val(chunk), val(region)
     tuple path(bams, stageAs: 'bams??/*'), path(indexes, stageAs: 'indexes??/*')
+    path selected_regions
 
     output:
-    path 'angsd.beagle.gz', emit: beagle
-    path 'angsd.mafs.gz', emit: frequencies
+    tuple val(chunk), path('angsd.beagle.gz'), path('angsd.mafs.gz'), emit: tables
 
     script:
     def bam_list = bams instanceof List ? bams : [bams]
@@ -18,15 +20,16 @@ process ANGSD {
     def links = bam_list.indices.collect { i ->
         "ln -s \"\$(readlink -f '${index_list[i]}')\" '${bam_list[i]}.bai'"
     }.join('\n')
+    def quoted_region = region.replace("'", "'\"'\"'")
+    def region_arg = region == 'all' ? "-rf '${selected_regions}'" : (region ? "-r '${quoted_region}'" : '')
     """
     ${links}
     printf '%s\\n' ${bam_list.collect { bam -> "'${bam}'" }.join(' ')} > bamlist.txt
-    angsd -bam bamlist.txt -out angsd -P ${task.cpus} \\
+    angsd -bam bamlist.txt -out angsd -P ${task.cpus} ${region_arg} \\
         -GL ${params.angsd_gl} -doGlf 2 -doMajorMinor 1 -doMaf 1 \\
         -minMapQ ${params.min_mapq} -minQ ${params.min_baseq} \\
         -minInd ${min_ind} -minMaf ${params.min_maf} -SNP_pval ${params.snp_pval} \\
         -uniqueOnly ${params.unique_only.toString().toBoolean() ? 1 : 0} \\
         -remove_bads ${params.remove_bad_reads.toString().toBoolean() ? 1 : 0}
-    python3 -c "import gzip, sys; f = gzip.open('angsd.beagle.gz', 'rt'); header = next(f, None); site = next(f, None); sys.exit(0 if header and site else 'ANGSD produced no sites; check BAMs and filters')"
     """
 }

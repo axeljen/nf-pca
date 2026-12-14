@@ -23,6 +23,7 @@ in `conf/containers.config`, then rerun the same command with `-resume`.
 ```bash
 nextflow run main.nf --bamfiles bams.txt --popfile populations.tsv --outdir results
 nextflow run main.nf --bamfiles mixed_bams_crams.txt --reference reference.fa --outdir results
+nextflow run main.nf --bamfiles bams.txt --reference reference.fa --genome selected.genome.txt --chunk_size 10000000
 nextflow run main.nf --vcf cohort.vcf.gz --outdir results -profile apptainer
 ```
 
@@ -46,13 +47,33 @@ sibling `.bam.bai` or `.bai` index. All BAMs are staged for header inspection;
 only selected BAMs and indexes are staged for ANGSD. The `PREPARE_SAMPLES`
 container must include **samtools**, in addition to Python and bcftools.
 
-For CRAM input, provide the matching reference FASTA with `--reference`; its
-samtools FASTA index (`<reference>.fai`) must exist alongside it. Only selected
+For CRAM input, provide the matching reference FASTA with `--reference`. Existing
+samtools FASTA indexes (`<reference>.fai`, plus `.gzi` for BGZF-compressed FASTA)
+are reused; missing indexes are created in the work directory, without modifying
+the source reference. Only selected
 CRAM samples are converted and indexed with samtools before ANGSD; existing
 BAMs pass through unchanged. CRAM indexes are not required. Mixed BAM/CRAM
 lists preserve the original sample order, regardless of conversion completion
 order. Converted BAMs remain in the Nextflow work directory for reuse with
 `-resume`.
+
+For BAM/CRAM analysis, optional `--genome` supplies a two-column,
+tab-delimited **scaffold name and length in bp** file (no header). Only these
+scaffolds are analyzed. Blank lines and `#` comments are ignored; names must be
+unique and cannot contain `:`. If a reference is also supplied, scaffold names
+and lengths must match it. Without `--genome`, a supplied reference generates
+the genome file automatically; it is published as `reference/genome.txt`.
+Without either option, BAM analysis uses all scaffolds as before.
+
+Set `--chunk_size` to a positive integer in bp to run ANGSD in parallel over
+non-overlapping intervals. This requires `--genome` or `--reference`. Intervals
+are 1-based and inclusive, never cross scaffold boundaries, and include the
+short final interval on each scaffold. The default `0` runs a single ANGSD
+task, still respecting any scaffold selection. Chunk Beagles and frequency
+tables are concatenated in genome-file order (then interval order), with just
+one header, before PCAngsd. Sample/likelihood column order is unchanged.
+Chunks with no retained sites are allowed; an entirely empty analysis fails.
+`--genome` and `--chunk_size` are not supported for VCF input.
 
 Optional `--popfile` is tab-delimited `sample<TAB>pop`, with an optional
 `sample<TAB>pop` header. Blank lines and `#` comments are ignored in both lists.
@@ -72,6 +93,9 @@ underscores) are preserved as PLINK IIDs. No VCF index is required.
 
 | Parameter | Default | Meaning |
 |---|---:|---|
+| `--reference` | unset | Reference FASTA; required for CRAM, indexed automatically if needed |
+| `--genome` | unset | ANGSD scaffold/length allow-list; defaults to the reference's scaffolds if supplied |
+| `--chunk_size` | 0 | ANGSD interval size in bp; 0 disables chunking |
 | `--min_maf` | 0.05 | ANGSD/PLINK minimum minor allele frequency |
 | `--min_mapq` / `--min_baseq` | 30 / 20 | ANGSD read/base quality thresholds |
 | `--min_ind` | 0 | ANGSD minimum individuals with data; 0 means all selected BAMs |
@@ -119,7 +143,9 @@ process {
 ## Outputs
 
 - `samples/samples.tsv`: selected sample IDs/populations, in analysis input order.
-- `angsd/`: `.beagle.gz`, `.mafs.gz`, and ANGSD logs/arguments.
+- `reference/genome.txt`: scaffold lengths from the reference, when supplied.
+- `angsd/angsd.beagle.gz`, `angsd/angsd.mafs.gz`: merged genome-wide tables.
+- `angsd/chunks/<number>/`: per-task Beagle and frequency tables.
 - `pcangsd/`: covariance and PCAngsd logs.
 - `plink/`: filtered PGEN/PVAR/PSAM, pruning lists/logs, eigenvectors/eigenvalues.
 - `pca/`: `pca.png`, `pca.pdf`, `pca.scores.tsv`, `pca.eigenvalues.tsv`.

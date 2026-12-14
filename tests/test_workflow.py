@@ -49,7 +49,7 @@ class WorkflowTests(unittest.TestCase):
                 handle.write("\t".join(calls) + "\n")
 
         cls.reference = cls.directory / "reference.fa"
-        cls.reference.write_text(">1\n" + "A" * 100000 + "\n")
+        cls.reference.write_text(">1\n" + "A" * 100000 + "\n>2\n" + "A" * 100000 + "\n")
         subprocess.run(["samtools", "faidx", str(cls.reference)], check=True)
         cls.bamlist = cls.directory / "bams.txt"
         with cls.bamlist.open("w") as bamlist:
@@ -59,16 +59,19 @@ class WorkflowTests(unittest.TestCase):
                 folder.mkdir()
                 sam = folder / "reads.sam"
                 with sam.open("w") as handle:
-                    handle.write("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:1\tLN:100000\n")
+                    handle.write("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:1\tLN:100000\n"
+                                 "@SQ\tSN:2\tLN:100000\n")
                     handle.write(f"@RG\tID:group_{i}\tSM:{sample}\n")
-                    for site, calls in enumerate(genotypes):
-                        for read in range(12):
-                            alt = read < 6 * calls[i]
-                            sequence = "A" * 30 + ("C" if alt else "A") + "A" * 49
-                            handle.write(
-                                f"r{site}_{read}\t0\t1\t{70 + site * 100}\t60\t80M\t"
-                                f"*\t0\t0\t{sequence}\t{'I' * 80}\n"
-                            )
+                    for scaffold, sites in [("1", genotypes), ("2", genotypes[:20])]:
+                        for site, calls in enumerate(sites):
+                            for read in range(12):
+                                alt = read < 6 * calls[i]
+                                sequence = "A" * 30 + ("C" if alt else "A") + "A" * 49
+                                handle.write(
+                                    f"r{scaffold}_{site}_{read}\t0\t{scaffold}\t"
+                                    f"{70 + site * 100}\t60\t80M\t"
+                                    f"*\t0\t0\t{sequence}\t{'I' * 80}\n"
+                                )
                 bam = folder / "reads.bam"
                 subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)], check=True)
                 subprocess.run(["samtools", "index", str(bam)], check=True)
@@ -101,9 +104,10 @@ class WorkflowTests(unittest.TestCase):
             "}\n"
         )
 
-    def run_pipeline(self, mode, population):
+    def run_pipeline(self, mode, population, *, run_name=None, reference=None,
+                     genome=None, chunk_size=0):
         bam_mode = mode != "vcf"
-        name = f"{mode}_{population}"
+        name = run_name or f"{mode}_{population}"
         outdir = self.directory / name
         command = [
             "nextflow", "-log", str(self.directory / f"{name}.log"),
@@ -114,8 +118,11 @@ class WorkflowTests(unittest.TestCase):
             "--bamfiles" if bam_mode else "--vcf",
             str(self.cramlists.get(mode, self.bamlist) if bam_mode else self.vcf),
         ]
-        if mode in self.cramlists:
-            command.extend(["--reference", str(self.reference)])
+        if reference or mode in self.cramlists:
+            command.extend(["--reference", str(reference or self.reference)])
+        if genome:
+            command.extend(["--genome", str(genome)])
+        command.extend(["--chunk_size", str(chunk_size)])
         if population:
             command.extend(["--popfile", str(self.popfile)])
         else:
@@ -163,6 +170,41 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(50000 in positions, not population)
             self.assertNotIn(50001, positions)
             self.assertNotIn(50002, positions)
+        return outdir
+
+    def test_reference_indexing_chunk_merge_and_scaffold_selection(self):
+        baseline = self.run_pipeline("bam", True)
+        reference = self.directory / "unindexed.fa"
+        reference.write_bytes(self.reference.read_bytes())
+        chunked = self.run_pipeline(
+            "bam", True, run_name="chunked", reference=reference, chunk_size=10000,
+        )
+        self.assertFalse(Path(f"{reference}.fai").exists())
+        self.assertEqual((chunked / "reference/genome.txt").read_text(),
+                         "1\t100000\n2\t100000\n")
+        for suffix in ("beagle", "mafs"):
+            with gzip.open(baseline / f"angsd/angsd.{suffix}.gz", "rt") as handle:
+                expected = handle.readlines()
+            with gzip.open(chunked / f"angsd/angsd.{suffix}.gz", "rt") as handle:
+                self.assertEqual(handle.readlines(), expected)
+        with open(chunked / "pipeline_info/trace.tsv", encoding="utf-8") as handle:
+            tasks = list(csv.DictReader(handle, delimiter="\t"))
+        self.assertEqual(sum(row["name"].startswith("ANGSD (") for row in tasks), 20)
+        self.assertEqual(sum(row["name"] == "CONCAT_BEAGLE" for row in tasks), 1)
+
+        genome = self.directory / "selected.genome.txt"
+        genome.write_text("2\t100000\n")
+        for size in (0, 25000):
+            with self.subTest(chunk_size=size):
+                selected = self.run_pipeline(
+                    "bam", True, run_name=f"selected_{size}", genome=genome, chunk_size=size,
+                    reference=self.reference if size else None,
+                )
+                with gzip.open(baseline / "angsd/angsd.beagle.gz", "rt") as handle:
+                    header, *sites = handle.readlines()
+                with gzip.open(selected / "angsd/angsd.beagle.gz", "rt") as handle:
+                    self.assertEqual(handle.readlines(),
+                                     [header] + [site for site in sites if site.startswith("2_")])
 
     def test_bam_path_with_and_without_populations(self):
         for population in (True, False):
@@ -192,4 +234,4 @@ class WorkflowTests(unittest.TestCase):
             cwd=self.directory, capture_output=True, text=True, timeout=180,
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("--reference (an indexed reference FASTA) is required", result.stdout + result.stderr)
+        self.assertIn("--reference (a reference FASTA) is required", result.stdout + result.stderr)

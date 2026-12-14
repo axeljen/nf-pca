@@ -2,7 +2,10 @@ nextflow.enable.dsl = 2
 
 include { PREPARE_SAMPLES } from './modules/prepare_samples'
 include { CRAM2BAM } from './modules/cram2bam'
+include { INDEX_REFERENCE } from './modules/index_reference'
+include { PREPARE_REGIONS } from './modules/prepare_regions'
 include { ANGSD } from './modules/angsd'
+include { CONCAT_BEAGLE } from './modules/concat_beagle'
 include { PCANGSD } from './modules/pcangsd'
 include { VCF_TO_PLINK } from './modules/vcf_to_plink'
 include { PLINK_PRUNE } from './modules/plink_prune'
@@ -30,7 +33,7 @@ workflow {
             error 'Specify exactly one of --bamfiles (a BAM list) or --vcf.'
         def numbers = [:]
         ['pca_components', 'angsd_gl', 'pcangsd_eig', 'min_mapq', 'min_baseq',
-         'min_ind', 'ld_window', 'ld_step', 'min_dp', 'chr_set'].each { name ->
+         'min_ind', 'ld_window', 'ld_step', 'min_dp', 'chr_set', 'chunk_size'].each { name ->
             def value = params[name].toString()
             if (!value.isInteger())
                 error "--${name} must be an integer."
@@ -63,6 +66,12 @@ workflow {
             error '--min_gq and --min_dp must be nonnegative; --chr_set must be between 1 and 95.'
 
         def mode = params.bamfiles ? 'bam' : 'vcf'
+        if (numbers.chunk_size < 0)
+            error '--chunk_size must be nonnegative (0 disables chunking).'
+        if (mode == 'vcf' && (params.genome || numbers.chunk_size > 0))
+            error '--genome and --chunk_size apply only to BAM/CRAM input.'
+        if (mode == 'bam' && numbers.chunk_size > 0 && !params.genome && !params.reference)
+            error '--chunk_size requires --genome or --reference.'
         def source = file(params.bamfiles ?: params.vcf, checkIfExists: true)
         def populations = params.popfile ? file(params.popfile, checkIfExists: true) : []
         def bam_files = []
@@ -82,6 +91,32 @@ workflow {
         PREPARE_SAMPLES(source, mode, source.parent.toString(), populations, bam_files)
 
         if (mode == 'bam') {
+            def reference = []
+            def reference_indexes = []
+            def reference_genome = []
+            if (params.reference) {
+                def fasta = file(params.reference, checkIfExists: true)
+                def reference_files = [fasta]
+                ['fai', 'gzi'].each { suffix ->
+                    def index = file("${params.reference}.${suffix}")
+                    if (index.exists())
+                        reference_files.add(index)
+                }
+                INDEX_REFERENCE(tuple(fasta.name, reference_files))
+                reference = INDEX_REFERENCE.out.fasta.first()
+                reference_indexes = INDEX_REFERENCE.out.indexes.first()
+                reference_genome = INDEX_REFERENCE.out.genome_file.first()
+            }
+            def chunks = Channel.value(tuple(0, ''))
+            def selected_regions = []
+            if (params.genome || params.reference) {
+                def genome = params.genome ? file(params.genome, checkIfExists: true) : reference_genome
+                PREPARE_REGIONS(genome, reference_genome)
+                chunks = PREPARE_REGIONS.out.chunks.splitCsv(sep: '\t').map { row ->
+                    tuple(row[0].toInteger(), row[1])
+                }
+                selected_regions = PREPARE_REGIONS.out.regions.first()
+            }
             def alignments = PREPARE_SAMPLES.out.bams.flatMap { selection ->
                 def rows = selection.readLines().findAll { line -> line }.collect { line ->
                     line.split('\t', -1)
@@ -96,11 +131,9 @@ workflow {
             }
             def cram_inputs = alignments.cram.map { position, cram ->
                 if (!params.reference)
-                    error '--reference (an indexed reference FASTA) is required for CRAM input.'
+                    error '--reference (a reference FASTA) is required for CRAM input.'
                 tuple(position, cram)
             }
-            def reference = params.reference ? file(params.reference, checkIfExists: true) : []
-            def reference_indexes = params.reference ? file("${params.reference}.fai", checkIfExists: true) : []
             CRAM2BAM(cram_inputs, reference, reference_indexes)
             def indexed_bams = alignments.bam.map { position, bam ->
                 def index = file("${bam}.bai")
@@ -114,8 +147,13 @@ workflow {
                 def ordered = entries.sort { a, b -> a[0] <=> b[0] }
                 tuple(ordered.collect { it[1] }, ordered.collect { it[2] })
             }
-            ANGSD(bam_inputs)
-            PCANGSD(ANGSD.out.beagle)
+            ANGSD(chunks, bam_inputs, selected_regions)
+            def tables = ANGSD.out.tables.collect(flat: false).map { entries ->
+                def ordered = entries.sort { a, b -> a[0] <=> b[0] }
+                tuple(ordered.collect { it[1] }, ordered.collect { it[2] })
+            }
+            CONCAT_BEAGLE(tables)
+            PCANGSD(CONCAT_BEAGLE.out.beagle)
             PLOT_PCA(PCANGSD.out.covariance, [], PREPARE_SAMPLES.out.samples, 'pcangsd')
         } else {
             if (params.allow_small_cohort.toString().toBoolean())
