@@ -1,7 +1,6 @@
 process INDEX_REFERENCE {
     tag "$reference_name"
     label "small"
-    publishDir "${params.outdir}/reference", mode: 'copy', pattern: 'genome.txt'
 
     input:
     tuple val(reference_name), path(reference_files)

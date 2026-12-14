@@ -1,6 +1,4 @@
 process PLOT_PCA {
-    publishDir "${params.outdir}/pca", mode: 'copy'
-
     input:
     path matrix
     path eigenvalues
@@ -8,10 +6,8 @@ process PLOT_PCA {
     val method
 
     output:
-    path 'pca.png'
-    path 'pca.pdf'
-    path 'pca.scores.tsv'
-    path 'pca.eigenvalues.tsv'
+    tuple path('pca.png'), path('pca.pdf'),
+          path('pca.scores.tsv'), path('pca.eigenvalues.tsv'), emit: files
 
     script:
     def eigenvalue_arg = eigenvalues ? "--eigenvalues '${eigenvalues}'" : ''

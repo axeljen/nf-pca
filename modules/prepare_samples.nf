@@ -1,6 +1,4 @@
 process PREPARE_SAMPLES {
-    publishDir "${params.outdir}/samples", mode: 'copy', pattern: 'samples.tsv'
-
     input:
     path source, stageAs: 'input/*'
     val mode

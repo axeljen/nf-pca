@@ -9,7 +9,7 @@ PLINK 2 is used (the current supported release; there is no PLINK 3 release).
 Each process has its own file under `modules/` and its own container selector
 in `conf/containers.config`. Replace **all placeholder container URLs** there
 with Seqera-built images; required packages are listed in that file. Requires
-Nextflow >=24.10 and a container runtime. `-profile local` disables containers
+Nextflow >=25.10 and a container runtime. `-profile local` disables containers
 and requires the same tools on PATH. The default runtime is Singularity;
 `-profile docker` and `-profile apptainer` are also available.
 
@@ -141,6 +141,11 @@ process {
 ```
 
 ## Outputs
+
+All result publishing is defined by the entry workflow's `publish:` section
+and top-level `output` block in `main.nf`, not by individual modules.
+`--outdir` selects the output directory; files are copied by default
+(`workflow.output.mode = 'copy'`).
 
 - `samples/samples.tsv`: selected sample IDs/populations, in analysis input order.
 - `reference/genome.txt`: scaffold lengths from the reference, when supplied.

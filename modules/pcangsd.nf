@@ -1,6 +1,4 @@
 process PCANGSD {
-    publishDir "${params.outdir}/pcangsd", mode: 'copy', pattern: 'pcangsd.*'
-
     input:
     path beagle
 

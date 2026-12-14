@@ -1,6 +1,4 @@
 process PLINK_PCA {
-    publishDir "${params.outdir}/plink", mode: 'copy', pattern: 'pca.*'
-
     input:
     tuple path(pgen), path(pvar), path(psam)
     path variants

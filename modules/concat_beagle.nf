@@ -1,6 +1,4 @@
 process CONCAT_BEAGLE {
-    publishDir "${params.outdir}/angsd", mode: 'copy', pattern: 'angsd.*'
-
     input:
     tuple path(beagles, stageAs: 'chunks??/*'), path(frequencies, stageAs: 'frequencies??/*')
 

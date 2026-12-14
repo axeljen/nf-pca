@@ -1,6 +1,4 @@
 process PLINK_PRUNE {
-    publishDir "${params.outdir}/plink", mode: 'copy', pattern: 'pruned.*'
-
     input:
     tuple path(pgen), path(pvar), path(psam)
 

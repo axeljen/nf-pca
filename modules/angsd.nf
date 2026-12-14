@@ -1,6 +1,5 @@
 process ANGSD {
     tag "$chunk"
-    publishDir "${params.outdir}/angsd/chunks/${chunk}", mode: 'copy', pattern: 'angsd.*'
 
     input:
     tuple val(chunk), val(region)

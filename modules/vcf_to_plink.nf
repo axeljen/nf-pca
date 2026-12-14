@@ -1,6 +1,4 @@
 process VCF_TO_PLINK {
-    publishDir "${params.outdir}/plink", mode: 'copy', pattern: 'filtered.*'
-
     input:
     path vcf, stageAs: 'input/*'
     path keep
