@@ -146,17 +146,17 @@ workflow {
                 tuple(position, cram)
             }
             CRAM2BAM(cram_inputs, reference, reference_indexes)
-            def indexed_bams = alignments.bam.map { position, bam ->
+            def bam_indexes = alignments.bam.map { position, bam ->
                 def index = file("${bam}.bai")
                 if (!index.exists())
                     index = file(bam.toString().replaceFirst(/\.bam$/, '.bai'))
-                if (!index.exists())
-                    error "Missing BAM index for ${bam}; expected ${bam}.bai or a sibling .bai."
-                tuple(position, bam, index)
+                tuple(position, bam, index.exists() ? index : [])
             }
-            def bam_inputs = indexed_bams.mix(CRAM2BAM.out.bam).collect(flat: false).map { entries ->
+            def bam_inputs = bam_indexes.mix(CRAM2BAM.out.bam).collect(flat: false).map { entries ->
                 def ordered = entries.sort { a, b -> a[0] <=> b[0] }
-                tuple(ordered.collect { it[1] }, ordered.collect { it[2] })
+                def indexes = ordered.collect { it[2] }
+                tuple(ordered.collect { it[1] }, indexes.findAll { it },
+                      indexes.collect { it ? true : false })
             }
             ANGSD(chunks, bam_inputs, selected_regions)
             published_chunks = ANGSD.out.tables

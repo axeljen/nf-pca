@@ -42,9 +42,13 @@ Sample IDs always come from BAM read-group `@RG` `SM` tags. Every
 read group in a BAM must contain an `SM` tag, and all read groups in that BAM
 must have the same sample ID. IDs must be unique across BAMs and whitespace-free.
 If the optional sample column is present, it must match the BAM's `SM` value.
-BAMs must be coordinate sorted, mapped to the same reference, and have a
-sibling `.bam.bai` or `.bai` index. All BAMs are staged for header inspection;
-only selected BAMs and indexes are staged for ANGSD. The `PREPARE_SAMPLES`
+BAMs must be coordinate sorted and mapped to the same reference.
+Existing sibling `.bam.bai` or `.bai` indexes are reused. Missing indexes are
+created with samtools inside ANGSD, the first process that needs them.
+Indexing is task-local (per chunk when chunking is enabled), without modifying
+the source BAM directory. All BAMs are staged for header inspection;
+only selected BAMs and available indexes are staged for ANGSD. The `ANGSD`
+container must include **samtools**. The `PREPARE_SAMPLES`
 container must include **samtools**, in addition to Python and bcftools.
 
 For CRAM input, provide the matching reference FASTA with `--reference`. Existing

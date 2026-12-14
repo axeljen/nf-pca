@@ -211,6 +211,53 @@ class WorkflowTests(unittest.TestCase):
             with self.subTest(population=population):
                 self.run_pipeline("bam", population)
 
+    def test_missing_bam_indexes_created_by_angsd(self):
+        baseline = self.run_pipeline("bam", True)
+        originals = []
+        sibling = self.directory / self.samples[1] / "reads.bai"
+        standard = self.directory / self.samples[1] / "reads.bam.bai"
+        standard.rename(sibling)
+        try:
+            for i in (0, 2, 6):
+                index = self.directory / self.samples[i] / "reads.bam.bai"
+                backup = index.with_suffix(".bai.saved")
+                index.rename(backup)
+                originals.append((index, backup))
+            for chunk_size, all_missing in ((0, False), (50000, False), (0, True)):
+                if all_missing:
+                    for i in (1, 3, 4, 5):
+                        index = sibling if i == 1 else self.directory / self.samples[i] / "reads.bam.bai"
+                        backup = index.with_suffix(".bai.saved")
+                        index.rename(backup)
+                        originals.append((index, backup))
+                name = f"missing_indexes_{chunk_size}_{all_missing}"
+                with self.subTest(chunk_size=chunk_size, all_missing=all_missing):
+                    output = self.run_pipeline(
+                        "bam", True, run_name=name, reference=self.reference,
+                        chunk_size=chunk_size,
+                    )
+                    with gzip.open(baseline / "angsd/angsd.beagle.gz", "rt") as handle:
+                        expected = handle.read()
+                    with gzip.open(output / "angsd/angsd.beagle.gz", "rt") as handle:
+                        self.assertEqual(handle.read(), expected)
+                    tasks = [
+                        path.parent
+                        for path in (self.directory / f"work_{name}").glob("*/*/.command.sh")
+                        if "angsd -bam bamlist.txt" in path.read_text()
+                    ]
+                    self.assertEqual(len(tasks), 4 if chunk_size else 1)
+                    for task in tasks:
+                        indexes = list(task.glob("bams*/*.bam.bai"))
+                        self.assertEqual(len(indexes), 6)
+                        self.assertEqual(sum(not index.is_symlink() for index in indexes),
+                                         6 if all_missing else 2)
+                    for index, _ in originals:
+                        self.assertFalse(index.exists())
+        finally:
+            for index, backup in originals:
+                backup.rename(index)
+            sibling.rename(standard)
+
     def test_vcf_path_with_and_without_populations(self):
         for population in (True, False):
             with self.subTest(population=population):
